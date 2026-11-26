@@ -67,6 +67,10 @@ def ssh(command, payload=None):
                            stdin=src, stdout=dst, stderr=dst, timeout=45, check=True,
                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         return response.read_bytes()
+    except subprocess.CalledProcessError as exc:
+        with response.open('rb') as result:
+            exc.stderr = result.read(4096)
+        raise
     finally:
         request.write_bytes(b'')
         response.write_bytes(b'')
@@ -95,7 +99,12 @@ def upload(name):
     name = name.replace(' ', '_')
     target = '/mnt/UDISK/' + name
     stage = '/mnt/UDISK/.orca-' + uuid.uuid4().hex + '.part'
-    ssh(f'set -euC; trap "rm -f {stage}" EXIT; cat > {stage}; echo "{digest}  {stage}" | sha256sum -c -; ln {stage} {target}; echo "{digest}  {target}" | sha256sum -c -', payload)
+    try:
+        ssh(f'set -euC; trap "rm -f {stage}" EXIT; cat > {stage}; echo "{digest}  {stage}" | sha256sum -c -; ln {stage} {target}; echo "{digest}  {target}" | sha256sum -c -', payload)
+    except subprocess.CalledProcessError as exc:
+        if f'ln: {target}: File exists'.encode() in (exc.stderr or b''):
+            raise ValueError(f'{name} already exists on the printer. Export under a new name; the existing file was kept.') from None
+        raise
     return f'Uploaded and verified {name}. No print started.'
 
 
@@ -171,6 +180,9 @@ class KobraPage(orca.pages.PagesPluginCapabilityBase):
                         return
                     if action == 'upload':
                         text = upload(m.get('name'))
+                        self.snapshot = None
+                        self.post_message({'status':text+' Refresh screen before tapping.'})
+                        return
                     elif action == 'tap':
                         old, self.snapshot = self.snapshot, None
                         if not old or m.get('token') != old[0] or time.monotonic()-old[1] > 45:

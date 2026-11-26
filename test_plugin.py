@@ -40,6 +40,10 @@ with TemporaryDirectory() as tmp:
         with patch.object(p,'ssh') as upload_ssh:
             assert 'spray_can.gcode' in p.upload('spray can.gcode')
             assert '/mnt/UDISK/spray_can.gcode' in upload_ssh.call_args.args[0]
+            upload_ssh.side_effect = subprocess.CalledProcessError(1, 'ssh', stderr=b'ln: /mnt/UDISK/spray_can.gcode: File exists\n')
+            try: p.upload('spray can.gcode')
+            except ValueError as exc: assert 'already exists on the printer' in str(exc)
+            else: raise AssertionError('Collision was not reported')
     sshdir = tmp/'.config/orca-kobra-lan'; sshdir.mkdir(parents=True)
     (sshdir/'address').write_text('192.168.100.123\n')
     for command,expected in [
