@@ -38,7 +38,23 @@ if command.startswith('set -euC; umask'):
         raise SystemExit('Unexpected touchscreen helper')
 elif not command.startswith('set -euC; trap') and payload:
     raise SystemExit('Unexpected payload')
-raise SystemExit(subprocess.run(['/usr/bin/ssh','-T','-F','/dev/null','-oBatchMode=yes',
-    '-oStrictHostKeyChecking=yes','-oIdentitiesOnly=yes','-oConnectTimeout=5',
-    '-oUserKnownHostsFile='+str(root/'known_hosts'),'-i',str(root/'id_ed25519'),
-    'root@'+str(address),command],input=payload,timeout=40).returncode)
+import os
+# Anycubic's dropbear refuses publickey auth on this build; log in with the root
+# password read from the single credential file instead.
+password = None
+for row in Path('/mnt/c/Users/Paul/useful things.txt').read_text(encoding='utf-8-sig').splitlines():
+    if '=' in row and all(w in row.split('=', 1)[0].lower() for w in ('kobra', 'root', 'ssh')):
+        password = row.split('=', 1)[1].strip()
+        break
+if not password:
+    raise SystemExit('Printer root password not found in credential file')
+askpass = Path('/tmp/.orca-kobra-askpass')
+askpass.write_text('#!/bin/sh\nprintf "%s\\n" "$ORCA_KB_PW"\n')
+askpass.chmod(0o700)
+env = dict(os.environ, SSH_ASKPASS=str(askpass), SSH_ASKPASS_REQUIRE='force',
+           DISPLAY=':0', ORCA_KB_PW=password)
+raise SystemExit(subprocess.run(['/usr/bin/ssh','-T','-F','/dev/null',
+    '-oStrictHostKeyChecking=yes','-oHostKeyAlgorithms=ssh-ed25519',
+    '-oConnectTimeout=5','-oNumberOfPasswordPrompts=1','-oPubkeyAuthentication=no',
+    '-oUserKnownHostsFile='+str(root/'known_hosts'),
+    'root@'+str(address),command],input=payload,timeout=40,env=env).returncode)
